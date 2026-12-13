@@ -1,6 +1,6 @@
 """
 FastAPI Backend - Menghubungkan Frontend dengan Backend Services
-Menyediakan REST API endpoints untuk komunikasi antara Streamlit Frontend dan Backend Services
+Menyediakan REST API endpoints untuk komunikasi antara Gradio Frontend dan Backend Services
 
 Replacement untuk Flask dengan FastAPI (lebih cepat, modern, dan auto-docs)
 """
@@ -13,6 +13,7 @@ from typing import List, Optional, Dict, Any, cast
 from datetime import datetime
 import json
 import os
+import hmac
 from pathlib import Path
 import uvicorn
 
@@ -91,14 +92,52 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Add CORS middleware
+API_AUTH_TOKEN = os.getenv("API_AUTH_TOKEN", "").strip()
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://senja-intan-permata.my.id,http://127.0.0.1:7860,http://localhost:7860",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all origins
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    if (
+        request.url.path.startswith("/api/")
+        and request.url.path != "/api/health"
+        and request.method != "OPTIONS"
+    ):
+        if not API_AUTH_TOKEN:
+            return JSONResponse(
+                status_code=503,
+                content={"success": False, "error": "API_AUTH_TOKEN belum dikonfigurasi"},
+            )
+
+        scheme, _, supplied_token = request.headers.get("authorization", "").partition(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not supplied_token
+            or not hmac.compare_digest(supplied_token, API_AUTH_TOKEN)
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={"success": False, "error": "Autentikasi diperlukan"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    return await call_next(request)
+
 
 # Initialize managers
 pm = ProjectManager()
@@ -107,7 +146,7 @@ figma = FigmaHandler()
 ml_model: MLModel = MLModel()
 
 # Configuration defaults for deployed domain
-API_BASE_URL = os.getenv("API_BASE_URL", "https://cv-sip.my.id")
+API_BASE_URL = "https://api.senja-intan-permata.my.id"
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", "5000"))
 
